@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -14,9 +16,62 @@ type ProbeResult struct {
 	Latency    time.Duration
 }
 
+type Prober interface {
+	Probe(target string) ProbeResult
+}
+
+type FakeProber struct{}
+
+type FailingProber struct{}
+
+func (f FakeProber) Probe(target string) ProbeResult {
+	return ProbeResult{
+		Target:     target,
+		Location:   "fake",
+		Time:       time.Now(),
+		Success:    true,
+		StatusCode: 200,
+		Latency:    200 * time.Millisecond,
+	}
+}
+
+func (f FailingProber) Probe(target string) ProbeResult {
+	return ProbeResult{
+		Target:     target,
+		Location:   "fake",
+		Time:       time.Now(),
+		Success:    false,
+		StatusCode: 0,
+		Latency:    5 * time.Second,
+	}
+}
+
+func checkAll(p Prober, targets []string) []ProbeResult {
+	var results []ProbeResult
+	for _, t := range targets {
+		results = append(results, p.Probe(t))
+	}
+	return results
+}
+
+func validateTarget(target string) error {
+	if target == "" {
+		return errors.New("target is empty")
+	}
+	if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
+		return fmt.Errorf("invalid target %q: must start with http:// or https://", target)
+	}
+	return nil
+}
+
 func (r ProbeResult) Failed() bool {
 	return !r.Success
 }
+
+func (r *ProbeResult) MarkFailed() {
+	r.Success = false
+}
+
 func countFailed(rs []ProbeResult) int {
 	failed := 0
 	for _, r := range rs {
@@ -27,6 +82,7 @@ func countFailed(rs []ProbeResult) int {
 	return failed
 }
 
+// -------------------------------------------------------------------------------------------------------------------------
 func main() {
 	fmt.Println("myaku")
 
@@ -110,5 +166,29 @@ func main() {
 
 	}
 	fmt.Println(len(byTarget["https://missing.com"]))
+
+	fmt.Println(r1.Success)
+	r1.MarkFailed()
+	fmt.Println("After MarkFailed")
+	fmt.Println(r1.Success)
+
+	testStrings := []string{"", "example.com", "https://example.com"}
+	for _, r := range testStrings {
+		err := validateTarget(r)
+		if err != nil {
+			fmt.Println("Error:", err)
+			continue
+		}
+		fmt.Println("Valid:", r)
+
+	}
+
+	targets := []string{"https://example.com", "https://google.com"}
+
+	fakeResults := checkAll(FakeProber{}, targets)
+	fmt.Println("fake prober failures:", countFailed(fakeResults))
+
+	failingProber := checkAll(FailingProber{}, targets)
+	fmt.Println("failing prober failures:", countFailed(failingProber))
 
 }
