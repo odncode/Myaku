@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 )
@@ -14,6 +15,38 @@ type ProbeResult struct {
 	Success    bool
 	StatusCode int
 	Latency    time.Duration
+	Error      string
+}
+
+type HTTPProber struct {
+	Client   *http.Client
+	Location string
+}
+
+func (h HTTPProber) Probe(target string) ProbeResult {
+	start := time.Now()
+	resp, err := h.Client.Get(target)
+	latency := time.Since(start)
+
+	result := ProbeResult{
+		Target:   target,
+		Location: h.Location,
+		Time:     start,
+		Latency:  latency,
+	}
+
+	if err != nil {
+		result.Error = err.Error()
+		return result
+	}
+
+	defer resp.Body.Close()
+
+	result.StatusCode = resp.StatusCode
+	if 200 >= result.StatusCode && result.StatusCode < 300 {
+		result.Success = true
+	}
+	return result
 }
 
 type Prober interface {
@@ -190,5 +223,17 @@ func main() {
 
 	failingProber := checkAll(FailingProber{}, targets)
 	fmt.Println("failing prober failures:", countFailed(failingProber))
+
+	h := HTTPProber{
+		Client:   &http.Client{Timeout: 5 * time.Second},
+		Location: "Singapore",
+	}
+
+	httpTargets := []string{"https://example.com", "https://example.com/nothing-here", "https://does-not-exist.invalid"}
+	httpResults := checkAll(h, httpTargets)
+	fmt.Println("Http probe failures:", countFailed(httpResults))
+	for _, r := range httpResults {
+		fmt.Println(r.Target, r.StatusCode, r.Success, r.Error, r.Latency)
+	}
 
 }
