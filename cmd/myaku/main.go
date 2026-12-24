@@ -83,13 +83,21 @@ func (f FailingProber) Probe(ctx context.Context, target string) ProbeResult {
 }
 
 func checkAll(ctx context.Context, p Prober, targets []string) []ProbeResult {
-	var results []ProbeResult
+	var resultsArray []ProbeResult
+	results := make(chan ProbeResult)
 	for _, t := range targets {
-		probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		results = append(results, p.Probe(probeCtx, t))
-		cancel()
+		go probeOne(ctx, p, t, results)
 	}
-	return results
+	for range targets {
+		resultsArray = append(resultsArray, <-results)
+	}
+	return resultsArray
+}
+
+func probeOne(ctx context.Context, p Prober, target string, results chan ProbeResult) {
+	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	results <- p.Probe(probeCtx, target)
 }
 
 func validateTarget(target string) error {
