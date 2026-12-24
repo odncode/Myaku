@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"time"
 )
@@ -23,9 +25,10 @@ type HTTPProber struct {
 	Location string
 }
 
-func (h HTTPProber) Probe(target string) ProbeResult {
+func (h HTTPProber) Probe(ctx context.Context, target string) ProbeResult {
 	start := time.Now()
-	resp, err := h.Client.Get(target)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	resp, err := h.Client.Do(req)
 	latency := time.Since(start)
 
 	result := ProbeResult{
@@ -43,21 +46,21 @@ func (h HTTPProber) Probe(target string) ProbeResult {
 	defer resp.Body.Close()
 
 	result.StatusCode = resp.StatusCode
-	if 200 >= result.StatusCode && result.StatusCode < 300 {
+	if result.StatusCode >= 200 && result.StatusCode < 300 {
 		result.Success = true
 	}
 	return result
 }
 
 type Prober interface {
-	Probe(target string) ProbeResult
+	Probe(ctx context.Context, target string) ProbeResult
 }
 
 type FakeProber struct{}
 
 type FailingProber struct{}
 
-func (f FakeProber) Probe(target string) ProbeResult {
+func (f FakeProber) Probe(ctx context.Context, target string) ProbeResult {
 	return ProbeResult{
 		Target:     target,
 		Location:   "fake",
@@ -68,7 +71,7 @@ func (f FakeProber) Probe(target string) ProbeResult {
 	}
 }
 
-func (f FailingProber) Probe(target string) ProbeResult {
+func (f FailingProber) Probe(ctx context.Context, target string) ProbeResult {
 	return ProbeResult{
 		Target:     target,
 		Location:   "fake",
@@ -79,10 +82,12 @@ func (f FailingProber) Probe(target string) ProbeResult {
 	}
 }
 
-func checkAll(p Prober, targets []string) []ProbeResult {
+func checkAll(ctx context.Context, p Prober, targets []string) []ProbeResult {
 	var results []ProbeResult
 	for _, t := range targets {
-		results = append(results, p.Probe(t))
+		probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		results = append(results, p.Probe(probeCtx, t))
+		cancel()
 	}
 	return results
 }
@@ -218,10 +223,15 @@ func main() {
 
 	targets := []string{"https://example.com", "https://google.com"}
 
-	fakeResults := checkAll(FakeProber{}, targets)
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(10 * time.Second)
+	}))
+	defer slow.Close()
+
+	fakeResults := checkAll(context.Background(), FakeProber{}, targets)
 	fmt.Println("fake prober failures:", countFailed(fakeResults))
 
-	failingProber := checkAll(FailingProber{}, targets)
+	failingProber := checkAll(context.Background(), FailingProber{}, targets)
 	fmt.Println("failing prober failures:", countFailed(failingProber))
 
 	h := HTTPProber{
@@ -229,8 +239,8 @@ func main() {
 		Location: "Singapore",
 	}
 
-	httpTargets := []string{"https://example.com", "https://example.com/nothing-here", "https://does-not-exist.invalid"}
-	httpResults := checkAll(h, httpTargets)
+	httpTargets := []string{slow.URL, "https://example.com", "https://example.com/nothing-here", "https://does-not-exist.invalid"}
+	httpResults := checkAll(context.Background(), h, httpTargets)
 	fmt.Println("Http probe failures:", countFailed(httpResults))
 	for _, r := range httpResults {
 		fmt.Println(r.Target, r.StatusCode, r.Success, r.Error, r.Latency)
