@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/signal"
 	"strings"
 	"time"
 )
@@ -146,117 +148,19 @@ func countFailed(rs []ProbeResult) int {
 
 // -------------------------------------------------------------------------------------------------------------------------
 func main() {
-	fmt.Println("myaku")
+	start := time.Now()
+	fmt.Println("myaku starting at:", start)
 
-	r1 := ProbeResult{
-		Target:     "https://example.com",
-		Location:   "France",
-		Time:       time.Now(),
-		Success:    true,
-		StatusCode: 200,
-		Latency:    200 * time.Millisecond,
-	}
-
-	r2 := ProbeResult{
-		Target:     "https://example.com",
-		Location:   "Singapore",
-		Time:       time.Now(),
-		Success:    false,
-		StatusCode: 0,
-		Latency:    5 * time.Second,
-	}
-
-	r3 := ProbeResult{
-		Target:     "https://example.com",
-		Location:   "US",
-		Time:       time.Now(),
-		Success:    true,
-		StatusCode: 200,
-		Latency:    200 * time.Millisecond,
-	}
-
-	r4 := ProbeResult{
-		Target:     "https://google.com",
-		Location:   "France",
-		Time:       time.Now(),
-		Success:    true,
-		StatusCode: 200,
-		Latency:    200 * time.Millisecond,
-	}
-
-	r5 := ProbeResult{
-		Target:     "https://google.com",
-		Location:   "Singapore",
-		Time:       time.Now(),
-		Success:    false,
-		StatusCode: 0,
-		Latency:    5 * time.Second,
-	}
-
-	r6 := ProbeResult{
-		Target:     "https://google.com",
-		Location:   "US",
-		Time:       time.Now(),
-		Success:    true,
-		StatusCode: 200,
-		Latency:    200 * time.Millisecond,
-	}
-	var results []ProbeResult
-	results = append(results, r1)
-	results = append(results, r2)
-	results = append(results, r3)
-	results = append(results, r4)
-	results = append(results, r5)
-	results = append(results, r6)
-
-	fmt.Println(len(results))
-
-	for i, r := range results {
-		fmt.Println(i, r.Location, r.Success)
-	}
-	fmt.Println(results[0].Success)
-
-	byTarget := make(map[string][]ProbeResult)
-
-	for _, r := range results {
-		byTarget[r.Target] = append(byTarget[r.Target], r)
-	}
-
-	for target, rs := range byTarget {
-		failed := countFailed(rs)
-		fmt.Println(target, len(rs), failed)
-
-	}
-	fmt.Println(len(byTarget["https://missing.com"]))
-
-	fmt.Println(r1.Success)
-	r1.MarkFailed()
-	fmt.Println("After MarkFailed")
-	fmt.Println(r1.Success)
-
-	testStrings := []string{"", "example.com", "https://example.com"}
-	for _, r := range testStrings {
-		err := validateTarget(r)
-		if err != nil {
-			fmt.Println("Error:", err)
-			continue
-		}
-		fmt.Println("Valid:", r)
-
-	}
-
-	targets := []string{"https://example.com", "https://google.com"}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 
 	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(10 * time.Second)
 	}))
 	defer slow.Close()
 
-	fakeResults := checkAll(context.Background(), FakeProber{}, targets)
-	fmt.Println("fake prober failures:", countFailed(fakeResults))
-
-	failingProber := checkAll(context.Background(), FailingProber{}, targets)
-	fmt.Println("failing prober failures:", countFailed(failingProber))
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
 
 	h := HTTPProber{
 		Client:   &http.Client{Timeout: 5 * time.Second},
@@ -264,10 +168,25 @@ func main() {
 	}
 
 	httpTargets := []string{slow.URL, "https://example.com", "https://example.com/nothing-here", "https://does-not-exist.invalid"}
-	httpResults := checkAll(context.Background(), h, httpTargets)
-	fmt.Println("Http probe failures:", countFailed(httpResults))
-	for _, r := range httpResults {
-		fmt.Println(r.Target, r.StatusCode, r.Success, r.Error, r.Latency)
+	for {
+		fmt.Println("Time since start:", time.Since(start))
+		httpResults := checkAll(ctx, h, httpTargets)
+		if ctx.Err() != nil {
+			fmt.Println("stopping")
+			return
+		}
+		fmt.Println("Http probe failures:", countFailed(httpResults))
+
+		for _, r := range httpResults {
+			fmt.Println(r.Target, r.StatusCode, r.Success, r.Error, r.Latency)
+		}
+
+		select {
+		case <-ctx.Done():
+			fmt.Println("stopping")
+			return
+		case <-ticker.C:
+		}
 	}
 
 }
