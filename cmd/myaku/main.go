@@ -85,12 +85,28 @@ func (f FailingProber) Probe(ctx context.Context, target string) ProbeResult {
 func checkAll(ctx context.Context, p Prober, targets []string) []ProbeResult {
 	var resultsArray []ProbeResult
 	results := make(chan ProbeResult)
-	for _, t := range targets {
-		go probeOne(ctx, p, t, results)
+	jobs := make(chan string)
+	workers := 3
+	//workers
+	for w := 1; w <= workers; w++ {
+		go func() {
+			for j := range jobs {
+				probeOne(ctx, p, j, results)
+			}
+		}()
+
 	}
+	//sender
+	go func() {
+		for _, t := range targets {
+			jobs <- t
+		}
+		close(jobs)
+	}()
 	for range targets {
 		resultsArray = append(resultsArray, <-results)
 	}
+
 	return resultsArray
 }
 
