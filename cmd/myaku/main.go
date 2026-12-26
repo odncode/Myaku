@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -30,6 +31,14 @@ type HTTPProber struct {
 func (h HTTPProber) Probe(ctx context.Context, target string) ProbeResult {
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return ProbeResult{
+			Target:   target,
+			Location: h.Location,
+			Time:     start,
+			Error:    err.Error(),
+		}
+	}
 	resp, err := h.Client.Do(req)
 	latency := time.Since(start)
 
@@ -56,32 +65,6 @@ func (h HTTPProber) Probe(ctx context.Context, target string) ProbeResult {
 
 type Prober interface {
 	Probe(ctx context.Context, target string) ProbeResult
-}
-
-type FakeProber struct{}
-
-type FailingProber struct{}
-
-func (f FakeProber) Probe(ctx context.Context, target string) ProbeResult {
-	return ProbeResult{
-		Target:     target,
-		Location:   "fake",
-		Time:       time.Now(),
-		Success:    true,
-		StatusCode: 200,
-		Latency:    200 * time.Millisecond,
-	}
-}
-
-func (f FailingProber) Probe(ctx context.Context, target string) ProbeResult {
-	return ProbeResult{
-		Target:     target,
-		Location:   "fake",
-		Time:       time.Now(),
-		Success:    false,
-		StatusCode: 0,
-		Latency:    5 * time.Second,
-	}
 }
 
 func checkAll(ctx context.Context, p Prober, targets []string) []ProbeResult {
@@ -124,6 +107,13 @@ func validateTarget(target string) error {
 	}
 	if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
 		return fmt.Errorf("invalid target %q: must start with http:// or https://", target)
+	}
+	u, err := url.Parse(target)
+	if err != nil {
+		return err
+	}
+	if u.Hostname() == "" {
+		return errors.New("target has no host")
 	}
 	return nil
 }
