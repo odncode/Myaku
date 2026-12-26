@@ -78,7 +78,7 @@ func TestCheckAll(t *testing.T) {
 		t.Errorf("number of results(%d) not number of targets(%d)", len(targets), len(fakeResults))
 	}
 
-	got := countFailed(fakeResults)
+	got                                         :=                countFailed(fakeResults)
 	want := len(targets)
 	if got != want {
 		t.Errorf("countFailed = %d, want %d", got, want)
